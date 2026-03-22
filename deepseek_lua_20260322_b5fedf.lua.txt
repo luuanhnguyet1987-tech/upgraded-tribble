@@ -1,0 +1,709 @@
+--[[
+    AUTO BOUNTY SYSTEM - NIGHT HUB STYLE
+    Tích hợp Fast Attack, Auto Target, UI đẹp, tự động cầm trái (Fruit)
+    Version: 3.0
+]]
+
+-- ==================== CẤU HÌNH ====================
+if not getgenv().Setting then getgenv().Setting = {} end
+
+if not getgenv().Setting.Click then
+    getgenv().Setting.Click = {
+        ["FastClick"] = true,
+        ["AlwaysClick"] = true
+    }
+end
+
+if not getgenv().Setting.Hunt then
+    getgenv().Setting.Hunt = {
+        ["Min"] = 0,
+        ["Max"] = 30000000
+    }
+end
+
+if not getgenv().Setting.Skip then
+    getgenv().Setting.Skip = {
+        ["V4"] = true,
+        ["Fruit"] = false,
+        ["FruitList"] = {"Buddha", "Leopard", "T-Rex"},
+        ["SafeZone"] = true,
+        ["NoHaki"] = true,
+        ["NoPvP"] = true
+    }
+end
+
+if not getgenv().Setting.SafeHealth then
+    getgenv().Setting.SafeHealth = {
+        ["Health"] = 7000,
+        ["Mask"] = false,
+        ["MaskType"] = "Mask",
+        ["RaceV4"] = false
+    }
+end
+
+if not getgenv().Setting.Another then
+    getgenv().Setting.Another = {
+        ["V3"] = true,
+        ["V4"] = true,
+        ["CustomHealth"] = true,
+        ["Health"] = 7000,
+        ["WhiteScreen"] = false,
+        ["FPSBoots"] = false,
+        ["LockCamera"] = false,
+        ["AutoServerHop"] = true,
+        ["HopWhenNoBounty"] = true,
+        ["BountyLock"] = false,
+        ["BountyLockAt"] = 30000000,
+        ["ServerHopAfterTime"] = false,
+        ["ServerHopTime"] = 900,
+        ["CheckCombatBeforeHop"] = true,
+        ["MaxPlayersInServer"] = 8
+    }
+end
+
+if not getgenv().Setting.Fruit then
+    getgenv().Setting.Fruit = {
+        ["Enable"] = true,
+        ["Delay"] = 0.1,
+        ["Z"] = {Enable = true, HoldTime = 0.1},
+        ["X"] = {Enable = true, HoldTime = 0.1},
+        ["C"] = {Enable = true, HoldTime = 0.1},
+        ["V"] = {Enable = true, HoldTime = 0.1},
+        ["F"] = {Enable = false, HoldTime = 0.1}
+    }
+end
+
+if not getgenv().Setting.Melee then
+    getgenv().Setting.Melee = {
+        ["Enable"] = false,  -- TẮT melee
+        ["Z"] = {Enable = false, HoldTime = 0.1},
+        ["X"] = {Enable = false, HoldTime = 0.1},
+        ["C"] = {Enable = false, HoldTime = 0.1},
+        ["V"] = {Enable = false, HoldTime = 0.1}
+    }
+end
+
+if not getgenv().Setting.Gun then
+    getgenv().Setting.Gun = {
+        ["Enable"] = false,  -- TẮT gun
+        ["GunMode"] = false
+    }
+end
+
+if not getgenv().Setting.Sword then
+    getgenv().Setting.Sword = {
+        ["Enable"] = false   -- TẮT sword
+    }
+end
+
+if not getgenv().Setting.Webhook then
+    getgenv().Setting.Webhook = {
+        ["Enabled"] = false,
+        ["Url"] = ""
+    }
+end
+
+if not getgenv().Setting.Chat then
+    getgenv().Setting.Chat = {
+        ["Enabled"] = false,
+        ["List"] = {}
+    }
+end
+
+-- ==================== BIẾN TOÀN CỤC ====================
+getgenv().weapon = "Blox Fruit"  -- Luôn cầm Fruit
+getgenv().targ = nil 
+getgenv().lasttarget = nil
+getgenv().checked = {}
+getgenv().pl = game.Players:GetPlayers()
+getgenv().killed = nil
+
+local player = game:GetService("Players").LocalPlayer
+local lp = player
+
+-- ==================== TỰ ĐỘNG CẦM TRÁI (FRUIT) ====================
+local function autoEquipFruit()
+    pcall(function()
+        -- Tìm fruit trong Backpack hoặc Character
+        local fruit = nil
+        for _, item in pairs(player.Backpack:GetChildren()) do
+            if item:IsA("Tool") and (string.find(string.lower(item.Name), "fruit") or item.ToolTip == "Blox Fruit") then
+                fruit = item
+                break
+            end
+        end
+        
+        if not fruit then
+            for _, item in pairs(player.Character:GetChildren()) do
+                if item:IsA("Tool") and (string.find(string.lower(item.Name), "fruit") or item.ToolTip == "Blox Fruit") then
+                    fruit = item
+                    break
+                end
+            end
+        end
+        
+        if fruit then
+            -- Nếu fruit đang ở trong Backpack thì đưa lên tay
+            if fruit.Parent == player.Backpack then
+                fruit.Parent = player.Character
+                task.wait(0.5)
+            end
+            
+            -- Đảm bảo đang cầm fruit
+            local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+            if humanoid and humanoid:FindFirstChild("EquippedTool") and humanoid.EquippedTool ~= fruit then
+                humanoid:EquipTool(fruit)
+            end
+            
+            print("✅ Đã cầm trái: " .. fruit.Name)
+        else
+            print("⚠️ Không tìm thấy trái (Blox Fruit) trong túi đồ!")
+        end
+    end)
+end
+
+-- Chạy auto equip fruit ngay khi script load
+spawn(function()
+    task.wait(1)
+    autoEquipFruit()
+end)
+
+-- Giám sát để luôn cầm fruit (nếu bị rớt)
+spawn(function()
+    while task.wait(2) do
+        local currentTool = player.Character:FindFirstChildOfClass("Tool")
+        if not currentTool or (currentTool.ToolTip ~= "Blox Fruit" and not string.find(string.lower(currentTool.Name), "fruit")) then
+            autoEquipFruit()
+        end
+    end
+end)
+
+-- ==================== FAST ATTACK (KHỞI ĐỘNG NGAY) ====================
+local function GetBladeHits()
+    local targets = {}
+    local function GetDistance(v)
+        if not player.Character or not player.Character:FindFirstChild("HumanoidRootPart") then return math.huge end
+        return (v.Position - player.Character.HumanoidRootPart.Position).Magnitude
+    end
+    
+    pcall(function()
+        for _, part in pairs({workspace.Enemies, workspace.Characters}) do
+            for _, v in pairs(part:GetChildren()) do
+                if v:FindFirstChild("HumanoidRootPart") and v:FindFirstChild("Head") and v:FindFirstChild("Humanoid") and v.Humanoid.Health > 0 then
+                    if GetDistance(v.HumanoidRootPart) < 65 then
+                        table.insert(targets, v)
+                    end
+                end
+            end
+        end
+    end)
+    
+    return targets
+end
+
+local Modules = game:GetService("ReplicatedStorage"):FindFirstChild("Modules")
+local Net = Modules and Modules:FindFirstChild("Net")
+local RegisterAttack = Net and Net:FindFirstChild("RE/RegisterAttack")
+local RegisterHit = Net and Net:FindFirstChild("RE/RegisterHit")
+
+local function FastAttack()
+    if not getgenv().Setting.Click.FastClick then return end
+    if not RegisterAttack or not RegisterHit then return end
+    
+    local bladehits = GetBladeHits()
+    if #bladehits == 0 then return end
+    
+    local args = {nil, {}}
+    for i, v in pairs(bladehits) do
+        pcall(function()
+            RegisterAttack:FireServer(-math.huge)
+            if not args[1] then
+                args[1] = v.Head
+            end
+            args[2][i] = {v, v.HumanoidRootPart}
+        end)
+    end
+    
+    pcall(function()
+        RegisterHit:FireServer(unpack(args))
+    end)
+end
+
+-- Khởi động fast attack ngay lập tức
+spawn(function()
+    while task.wait(0.05) do
+        FastAttack()
+    end
+end)
+
+print("⚡ Fast Attack đã khởi động!")
+
+-- ==================== XÁC ĐỊNH THẾ GIỚI & ĐẢO ====================
+local placeId = game.PlaceId
+local World1, World2, World3 = false, false, false
+
+if placeId == 2753915549 then
+    World1 = true
+elseif placeId == 4442272183 then
+    World2 = true
+elseif placeId == 100117331123089 then
+    World3 = true
+else
+    player:Kick("Game không được hỗ trợ")
+end
+
+local distbyp, island
+if World3 then 
+    distbyp = 5000
+    island = {
+        CFrame.new(-290.7376708984375, 6.729952812194824, 5343.5537109375),
+        CFrame.new(5749.7861328125 + 50, 611.9736938476562, -276.2497863769531),
+        CFrame.new(-12471.169921875 + 50, 374.94024658203, -7551.677734375),
+        CFrame.new(-5085.23681640625 + 50, 316.5072021484375, -3156.202880859375),
+        CFrame.new(-9547.5703125, 141.0137481689453, 5535.16162109375),
+        CFrame.new(2681.2736816406, 1682.8092041016, -7190.9853515625),
+        CFrame.new(-1106.076416015625, 13.016114234924316, -14231.9990234375),
+        CFrame.new(-1903.6856689453125, 36.70722579956055, -11857.265625),
+        CFrame.new(-889.8325805664062, 64.72842407226562, -10895.8876953125),
+        CFrame.new(-1943.59716796875, 37.012996673583984, -10288.01171875),
+        CFrame.new(147.35205078125, 23.642955780029297, -12030.5498046875),
+        CFrame.new(-16234,9,416)
+    } 
+elseif World2 then 
+    distbyp = 3500
+    island = { 
+        CFrame.new(753.14288330078, 408.23559570313, -5274.6147460938),
+        CFrame.new(-5622.033203125, 492.19604492188, -781.78552246094),
+        CFrame.new(-11.311455726624, 29.276733398438, 2771.5224609375),
+        CFrame.new(-2448.5300292969, 73.016105651855, -3210.6306152344),
+        CFrame.new(-380.47927856445, 77.220390319824, 255.82550048828), 
+        CFrame.new(-3032.7641601563, 317.89672851563, -10075.373046875),
+        CFrame.new(6148.4116210938, 294.38687133789, -6741.1166992188),
+        CFrame.new(923.40197753906, 125.05712890625, 32885.875),
+        CFrame.new(-6127.654296875, 15.951762199402, -5040.2861328125),
+    }
+elseif World1 then 
+    distbyp = 1500
+    island = { 
+        CFrame.new(979.79895019531, 16.516613006592, 1429.0466308594), 
+        CFrame.new(-2566.4296875, 6.8556680679321, 2045.2561035156), 
+        CFrame.new(944.15789794922, 20.919729232788, 4373.3002929688), 
+        CFrame.new(-1181.3093261719, 4.7514905929565, 3803.5456542969), 
+        CFrame.new(-1612.7957763672, 36.852081298828, 149.12843322754), 
+        CFrame.new(-690.33081054688, 15.09425163269, 1582.2380371094),
+        CFrame.new(-4607.82275, 872.54248, -1667.55688), 
+        CFrame.new(-7952.31006, 5545.52832, -320.704956),
+        CFrame.new(-4914.8212890625, 50.963626861572, 4281.0278320313),
+        CFrame.new(-1427.6203613281, 7.2881078720093, -2792.7722167969),
+        CFrame.new(1347.8067626953, 104.66806030273, -1319.7370605469),
+        CFrame.new(5127.1284179688, 59.501365661621, 4105.4458007813),
+        CFrame.new(61163.8515625, 11.6796875, 1819.7841796875),
+        CFrame.new(-5247.7163085938, 12.883934020996, 8504.96875),
+        CFrame.new(4875.330078125, 5.6519818305969, 734.85021972656),
+        CFrame.new(-4813.0249, 903.708557, -1912.69055),
+        CFrame.new(-4970.21875, 717.707275, -2622.35449),
+    } 
+end
+
+-- ==================== HÀM HỖ TRỢ ====================
+local function to(Pos)
+    pcall(function()
+        if lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") and lp.Character:FindFirstChild("Humanoid") and lp.Character.Humanoid.Health > 0 then
+            lp.Character.HumanoidRootPart.CFrame = Pos
+            if lp.Character.Humanoid.Sit then lp.Character.Humanoid.Sit = false end
+        end
+    end)
+end
+
+local function buso()
+    if lp.Character and not lp.Character:FindFirstChild("HasBuso") then
+        game.ReplicatedStorage.Remotes.CommF_:InvokeServer("Buso")
+    end
+end
+
+local function Ken()
+    if lp.PlayerGui and lp.PlayerGui:FindFirstChild("ScreenGui") and lp.PlayerGui.ScreenGui:FindFirstChild("ImageLabel") then
+        return true
+    else
+        game:service("VirtualUser"):CaptureController()
+        game:service("VirtualUser"):SetKeyDown("0x65")
+        game:service("VirtualUser"):SetKeyUp("0x65")
+        return false
+    end
+end
+
+local function down(use, waitTime)
+    pcall(function()
+        game:GetService("VirtualInputManager"):SendKeyEvent(true, use, false, game.Players.LocalPlayer.Character.HumanoidRootPart)
+        task.wait(waitTime or 0.1)
+        game:GetService("VirtualInputManager"):SendKeyEvent(false, use, false, game.Players.LocalPlayer.Character.HumanoidRootPart)
+    end)
+end
+
+local function Click()
+    game:GetService("VirtualUser"):CaptureController()
+    game:GetService("VirtualUser"):Button1Down(Vector2.new(0,1,0,1))
+end
+
+function hasValue(array, targetString)
+    if not array then return false end
+    for _, value in ipairs(array) do
+        if value == targetString then return true end
+    end
+    return false
+end
+
+function CheckSafeZone(nitga)
+    pcall(function()
+        for _, v in pairs(workspace['_WorldOrigin']['SafeZones']:GetChildren()) do
+            if v and v:IsA("Part") and (v.Position - nitga.Position).Magnitude <= 400 then
+                return true
+            end
+        end
+    end)
+    return false
+end
+
+-- ==================== TARGET & SKIP ====================
+function SkipPlayer()
+    print("⏩ Bỏ qua: " .. tostring(getgenv().targ and getgenv().targ.Name or "None"))
+    if getgenv().targ then table.insert(getgenv().checked, getgenv().targ) end
+    getgenv().targ = nil
+    target()
+end
+
+function target() 
+    pcall(function()
+        local d = math.huge
+        local p = nil
+        getgenv().targ = nil
+        
+        for _, v in pairs(game.Players:GetPlayers()) do 
+            if v ~= lp and v.Character and v.Character:FindFirstChild("HumanoidRootPart") and v.Character:FindFirstChild("Humanoid") and v.Character.Humanoid.Health > 0 then
+                if v.leaderstats and v.leaderstats["Bounty/Honor"] then
+                    local bounty = v.leaderstats["Bounty/Honor"].Value
+                    if bounty >= getgenv().Setting.Hunt.Min and bounty <= getgenv().Setting.Hunt.Max then
+                        if not hasValue(getgenv().checked, v) then
+                            local dist = (v.Character.HumanoidRootPart.Position - lp.Character.HumanoidRootPart.Position).Magnitude
+                            if dist < d then
+                                p = v
+                                d = dist
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        
+        if p == nil then
+            print("🔍 Không tìm thấy mục tiêu, đang tìm...")
+        else
+            getgenv().targ = p
+            print("🎯 Mục tiêu: " .. p.Name .. " (Bounty: " .. p.leaderstats["Bounty/Honor"].Value .. ")")
+        end
+    end)
+end
+
+-- ==================== CHIẾN ĐẤU ====================
+spawn(function()
+    while task.wait(0.1) do
+        if not getgenv().targ or not getgenv().targ.Character then target() end
+        
+        pcall(function()
+            if getgenv().targ and getgenv().targ.Character and getgenv().targ.Character:FindFirstChild("HumanoidRootPart") and 
+               lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") and lp.Character:FindFirstChild("Humanoid") then
+                
+                local dist = (getgenv().targ.Character.HumanoidRootPart.Position - lp.Character.HumanoidRootPart.Position).Magnitude
+                
+                if dist < 40 then
+                    buso()
+                    
+                    if getgenv().Setting.Click.AlwaysClick then Click() end
+                    
+                    -- Chỉ sử dụng skill của Fruit (đã tắt melee, gun, sword)
+                    if getgenv().Setting.Fruit.Enable then
+                        if getgenv().Setting.Fruit.Z.Enable then down("Z", getgenv().Setting.Fruit.Z.HoldTime) end
+                        if getgenv().Setting.Fruit.X.Enable then down("X", getgenv().Setting.Fruit.X.HoldTime) end
+                        if getgenv().Setting.Fruit.C.Enable then down("C", getgenv().Setting.Fruit.C.HoldTime) end
+                        if getgenv().Setting.Fruit.V.Enable then down("V", getgenv().Setting.Fruit.V.HoldTime) end
+                        if getgenv().Setting.Fruit.F.Enable then down("F", getgenv().Setting.Fruit.F.HoldTime) end
+                    end
+                    
+                    -- Kiểm tra target chết
+                    if getgenv().targ.Character.Humanoid.Health <= 0 then
+                        SkipPlayer()
+                    end
+                    
+                    -- Kiểm tra safe zone
+                    if CheckSafeZone(getgenv().targ.Character.HumanoidRootPart) then
+                        SkipPlayer()
+                    end
+                else
+                    to(getgenv().targ.Character.HumanoidRootPart.CFrame * CFrame.new(0, 5, 5))
+                end
+            end
+        end)
+    end
+end)
+
+-- ==================== NO CLIP ====================
+spawn(function()
+    while task.wait() do
+        pcall(function()
+            if lp.Character then
+                for _, v in pairs(lp.Character:GetChildren()) do
+                    if v:IsA("BasePart") then v.CanCollide = false end
+                end
+            end
+        end)
+    end
+end)
+
+-- ==================== AUTO PVP ====================
+spawn(function()
+    while task.wait(5) do
+        pcall(function()
+            if lp.PlayerGui and lp.PlayerGui:FindFirstChild("Main") and lp.PlayerGui.Main:FindFirstChild("PvpDisabled") and lp.PlayerGui.Main.PvpDisabled.Visible == true then
+                game.ReplicatedStorage.Remotes.CommF_:InvokeServer("EnablePvp")
+                print("⚔️ Đã bật PvP")
+            end
+        end)
+    end
+end)
+
+-- ==================== UI ====================
+local gui = Instance.new("ScreenGui")
+gui.Name = "BountyUI"
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = UDim2.new(0, 480, 0, 380)
+mainFrame.Position = UDim2.new(0.5, -240, 0.5, -190)
+mainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
+mainFrame.BackgroundTransparency = 0.08
+mainFrame.BorderSizePixel = 0
+mainFrame.ClipsDescendants = true
+mainFrame.Parent = gui
+
+local gradient = Instance.new("UIGradient")
+gradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(30, 30, 45)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(15, 15, 25))
+})
+gradient.Parent = mainFrame
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 15)
+corner.Parent = mainFrame
+
+local stroke = Instance.new("UIStroke")
+stroke.Thickness = 2
+stroke.Color = Color3.fromRGB(100, 120, 220)
+stroke.Transparency = 0.3
+stroke.Parent = mainFrame
+
+local titleBar = Instance.new("Frame")
+titleBar.Size = UDim2.new(1, 0, 0, 45)
+titleBar.Position = UDim2.new(0, 0, 0, 0)
+titleBar.BackgroundColor3 = Color3.fromRGB(40, 45, 65)
+titleBar.BorderSizePixel = 0
+titleBar.Parent = mainFrame
+
+local titleCorner = Instance.new("UICorner")
+titleCorner.CornerRadius = UDim.new(0, 15)
+titleCorner.Parent = titleBar
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 1, 0)
+title.BackgroundTransparency = 1
+title.Text = "⚔️ AUTO BOUNTY ⚔️"
+title.TextColor3 = Color3.fromRGB(255, 215, 100)
+title.TextScaled = true
+title.Font = Enum.Font.GothamBold
+title.TextStrokeTransparency = 0.3
+title.Parent = titleBar
+
+local avatarImage = Instance.new("ImageLabel")
+avatarImage.Size = UDim2.new(0, 85, 0, 85)
+avatarImage.Position = UDim2.new(0, 20, 0, 65)
+avatarImage.BackgroundColor3 = Color3.fromRGB(50, 55, 75)
+avatarImage.BackgroundTransparency = 0.2
+avatarImage.Image = "rbxassetid://5009915795"
+avatarImage.ScaleType = Enum.ScaleType.Fit
+avatarImage.Parent = mainFrame
+
+local avatarCorner = Instance.new("UICorner")
+avatarCorner.CornerRadius = UDim.new(1, 0)
+avatarCorner.Parent = avatarImage
+
+local bountyLabel = Instance.new("TextLabel")
+bountyLabel.Size = UDim2.new(0, 220, 0, 35)
+bountyLabel.Position = UDim2.new(0, 120, 0, 70)
+bountyLabel.BackgroundTransparency = 1
+bountyLabel.TextColor3 = Color3.fromRGB(230, 230, 255)
+bountyLabel.TextScaled = true
+bountyLabel.Font = Enum.Font.GothamBold
+bountyLabel.TextXAlignment = Enum.TextXAlignment.Left
+bountyLabel.Text = "💰 "..tostring(player.leaderstats["Bounty/Honor"].Value)
+bountyLabel.Parent = mainFrame
+
+local targetLabel = Instance.new("TextLabel")
+targetLabel.Size = UDim2.new(0, 220, 0, 30)
+targetLabel.Position = UDim2.new(0, 120, 0, 105)
+targetLabel.BackgroundTransparency = 1
+targetLabel.TextColor3 = Color3.fromRGB(255, 200, 100)
+targetLabel.TextScaled = true
+targetLabel.Font = Enum.Font.GothamBold
+targetLabel.TextXAlignment = Enum.TextXAlignment.Left
+targetLabel.Text = "🎯 Target: None"
+targetLabel.Parent = mainFrame
+
+local timeLabel = Instance.new("TextLabel")
+timeLabel.Size = UDim2.new(0, 300, 0, 35)
+timeLabel.Position = UDim2.new(0.5, -150, 0, 180)
+timeLabel.BackgroundTransparency = 1
+timeLabel.TextColor3 = Color3.fromRGB(230, 230, 255)
+timeLabel.TextScaled = true
+timeLabel.Font = Enum.Font.GothamBold
+timeLabel.Text = "⏱️ 00h 00m 00s"
+timeLabel.Parent = mainFrame
+
+local skipButton = Instance.new("TextButton")
+skipButton.Size = UDim2.new(0, 140, 0, 45)
+skipButton.Position = UDim2.new(0.5, -70, 0, 235)
+skipButton.BackgroundColor3 = Color3.fromRGB(70, 75, 100)
+skipButton.Text = "⏩ SKIP PLAYER"
+skipButton.TextColor3 = Color3.fromRGB(255, 200, 100)
+skipButton.TextScaled = true
+skipButton.Font = Enum.Font.GothamBold
+skipButton.Parent = mainFrame
+
+local skipCorner = Instance.new("UICorner")
+skipCorner.CornerRadius = UDim.new(0, 10)
+skipCorner.Parent = skipButton
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(0, 200, 0, 30)
+statusLabel.Position = UDim2.new(0, 20, 0, 300)
+statusLabel.BackgroundTransparency = 1
+statusLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
+statusLabel.TextScaled = true
+statusLabel.Font = Enum.Font.GothamBold
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.Text = "● ACTIVE"
+statusLabel.Parent = mainFrame
+
+local killsLabel = Instance.new("TextLabel")
+killsLabel.Size = UDim2.new(0, 150, 0, 30)
+killsLabel.Position = UDim2.new(0, 300, 0, 300)
+killsLabel.BackgroundTransparency = 1
+killsLabel.TextColor3 = Color3.fromRGB(200, 200, 255)
+killsLabel.TextScaled = true
+killsLabel.Font = Enum.Font.GothamBold
+killsLabel.TextXAlignment = Enum.TextXAlignment.Right
+killsLabel.Text = "💀 Kills: 0"
+killsLabel.Parent = mainFrame
+
+local fruitLabel = Instance.new("TextLabel")
+fruitLabel.Size = UDim2.new(0, 200, 0, 25)
+fruitLabel.Position = UDim2.new(0, 120, 0, 140)
+fruitLabel.BackgroundTransparency = 1
+fruitLabel.TextColor3 = Color3.fromRGB(150, 200, 255)
+fruitLabel.TextScaled = true
+fruitLabel.Font = Enum.Font.GothamBold
+fruitLabel.TextXAlignment = Enum.TextXAlignment.Left
+fruitLabel.Text = "🍎 Fruit: Đang cầm"
+fruitLabel.Parent = mainFrame
+
+-- ==================== UPDATE UI ====================
+local startTime = tick()
+local totalBountyEarned = 0
+local lastBountyValue = player.leaderstats["Bounty/Honor"].Value
+local killsCount = 0
+
+local function updateUI()
+    local currentBounty = player.leaderstats["Bounty/Honor"].Value
+    bountyLabel.Text = "💰 "..string.format("%.2f", currentBounty/1000000).."M"
+    
+    if currentBounty > lastBountyValue then
+        totalBountyEarned = totalBountyEarned + (currentBounty - lastBountyValue)
+        lastBountyValue = currentBounty
+    end
+    
+    local elapsed = tick() - startTime
+    local hours = math.floor(elapsed / 3600)
+    local minutes = math.floor((elapsed % 3600) / 60)
+    local seconds = math.floor(elapsed % 60)
+    timeLabel.Text = string.format("⏱️ %02dh %02dm %02ds", hours, minutes, seconds)
+    
+    if getgenv().targ then
+        targetLabel.Text = "🎯 "..getgenv().targ.Name
+        statusLabel.Text = "● FIGHTING: "..getgenv().targ.Name
+        statusLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
+    else
+        targetLabel.Text = "🎯 Target: None"
+        statusLabel.Text = "● SEARCHING..."
+        statusLabel.TextColor3 = Color3.fromRGB(255, 200, 100)
+    end
+end
+
+spawn(function()
+    while true do
+        updateUI()
+        task.wait(0.5)
+    end
+end)
+
+player.leaderstats["Bounty/Honor"].Changed:Connect(function()
+    updateUI()
+end)
+
+-- ==================== SKIP BUTTON ====================
+skipButton.MouseButton1Click:Connect(function()
+    skipButton.Text = "✓ SKIPPED!"
+    skipButton.BackgroundColor3 = Color3.fromRGB(100, 150, 100)
+    statusLabel.Text = "● SKIPPING..."
+    statusLabel.TextColor3 = Color3.fromRGB(255, 200, 100)
+    
+    SkipPlayer()
+    
+    task.wait(1)
+    skipButton.Text = "⏩ SKIP PLAYER"
+    skipButton.BackgroundColor3 = Color3.fromRGB(70, 75, 100)
+    killsCount = killsCount + 1
+    killsLabel.Text = "💀 Kills: "..killsCount
+end)
+
+-- ==================== DRAGGABLE UI ====================
+local dragging = false
+local dragInput, dragStart, startPos
+
+titleBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true
+        dragStart = input.Position
+        startPos = mainFrame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
+end)
+
+titleBar.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement then dragInput = input end
+end)
+
+game:GetService("UserInputService").InputChanged:Connect(function(input)
+    if input == dragInput and dragging then
+        local delta = input.Position - dragStart
+        mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end)
+
+-- ==================== KHỞI ĐỘNG ====================
+task.wait(2)
+target()
+print("=== AUTO BOUNTY SYSTEM LOADED ===")
+print("✅ Đã tự động cầm trái (Fruit)")
+print("⚡ Fast Attack đã kích hoạt")
+print("🎯 Đang tìm mục tiêu...")
